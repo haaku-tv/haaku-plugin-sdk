@@ -1,0 +1,16 @@
+version: v2
+modules:
+  - path: .
+# MINIMAL, not STANDARD: the wire shapes are frozen against the plugins that
+# already speak them, so a lint rule that wants a service renamed is a rule this
+# contract cannot take.
+lint:
+  use:
+    - MINIMAL
+  except:
+    # plugin/v1, not haaku/plugin/v1: the package name is `haaku.plugin.v1` and
+    # the directory is the module's, so the two disagree by design.
+    - PACKAGE_DIRECTORY_MATCH
+breaking:
+  use:
+    - FILE

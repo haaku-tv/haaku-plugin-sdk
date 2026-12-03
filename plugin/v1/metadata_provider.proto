@@ -1,0 +1,522 @@
+// Package haaku.plugin.v1 is the wire contract between the haaku server and a
+// metadata plugin.
+//
+// haaku is a metadata-plugin HOST: the server never links a provider client.
+// Everything a provider can answer — search, a title, its seasons and episodes,
+// its artwork, a person, a rail — is an RPC on MetadataProvider, served by a
+// plugin process the host spawned (hashicorp/go-plugin over gRPC). Which plugin
+// answers is a deployment decision (a provider chain in the host config), not a
+// compile-time one; shipping TVDB later means shipping another binary that
+// speaks this file.
+//
+// WIRE COMPATIBILITY: the message shapes and field numbers below are the ones
+// the silo metadata_provider.v1 contract uses, so a port from a silo plugin is
+// a rename and not a rewrite, and haaku's own additions are appended as new
+// field numbers / new RPCs rather than renumbering anything. Additive changes
+// only: a host must keep working against an older plugin and vice versa.
+syntax = "proto3";
+
+package haaku.plugin.v1;
+
+option go_package = "github.com/haaku-tv/haaku-plugin-contract/plugin/v1;pluginv1";
+
+import "google/protobuf/struct.proto";
+
+// MetadataProvider answers everything about a work. One plugin serves it for
+// one provider; the host's chain decides which plugin is asked, and its cache
+// decides how often.
+service MetadataProvider {
+  // Search resolves a title query (and any provider ids already known) into
+  // candidates.
+  rpc Search(SearchMetadataRequest) returns (SearchMetadataResponse);
+  // GetMetadata is one work: identity, title, overview, genres, ratings,
+  // credits, videos, artwork paths.
+  rpc GetMetadata(GetMetadataRequest) returns (GetMetadataResponse);
+  // GetPersonDetail is one person: bio, portrait, dates.
+  rpc GetPersonDetail(GetPersonDetailRequest) returns (GetPersonDetailResponse);
+  // GetSeasons is a series' season list, without episodes.
+  rpc GetSeasons(GetSeasonsRequest) returns (GetSeasonsResponse);
+  // GetEpisodes is one season's episodes.
+  rpc GetEpisodes(GetEpisodesRequest) returns (GetEpisodesResponse);
+  // GetImages is a work's or a season's artwork, beyond the single best paths
+  // GetMetadata returns.
+  rpc GetImages(GetImagesRequest) returns (GetImagesResponse);
+  // GetList is every provider-backed rail: what is on now, popular, trending,
+  // a genre's catalogue, a franchise's other films, "more like this". The kind
+  // is an open lowercase string, so a host renders a new rail by asking for a
+  // new kind, not by changing this file.
+  rpc GetList(GetListRequest) returns (GetListResponse);
+  // GetWatchProviders is where a work can be streamed/rented/bought, per
+  // region. It is a provider answer (TMDB's), not a haaku fact.
+  rpc GetWatchProviders(GetWatchProvidersRequest) returns (GetWatchProvidersResponse);
+  // GetReference is a provider's own vocabulary — its genre list, its
+  // countries, its languages. A deployment renders a filter UI from the words
+  // the provider will actually accept, so a plugin that speaks a different
+  // vocabulary needs no host change.
+  rpc GetReference(GetReferenceRequest) returns (GetReferenceResponse);
+  // ResolveImageURL/ResolveImageURLs turn the provider's image PATHS into
+  // absolute CDN URLs at a semantic size. Paths are what travel and are cached;
+  // URLs are built at the edge, so a size or CDN change is a plugin change.
+  rpc ResolveImageURL(ResolveImageURLRequest) returns (ResolveImageURLResponse);
+  rpc ResolveImageURLs(ResolveImageURLsRequest) returns (ResolveImageURLsResponse);
+}
+
+// ImageResolver is the same two calls as their own service, so a plugin that
+// only resolves images can advertise just that capability.
+service ImageResolver {
+  rpc ResolveImageURL(ResolveImageURLRequest) returns (ResolveImageURLResponse);
+  rpc ResolveImageURLs(ResolveImageURLsRequest) returns (ResolveImageURLsResponse);
+}
+
+// Plugin is the lifecycle contract: the host hands the plugin its configuration
+// (the owner's provider key, never the environment's) and asks whether that
+// configuration can reach the provider.
+service Plugin {
+  // Configure is called once after spawn and again on a config change. The
+  // plugin keeps the configuration in memory; a failure here means the plugin
+  // cannot serve and the host must not route provider reads to it.
+  rpc Configure(ConfigureRequest) returns (ConfigureResponse);
+  // CheckConfiguration probes the provider with the configuration in hand. It
+  // is what "configuration_check": true in the manifest promises: a wrong key
+  // is reported at configure time rather than as an empty page later.
+  rpc CheckConfiguration(CheckConfigurationRequest) returns (CheckConfigurationResponse);
+  // GetInfo is what the plugin is, for the host's logs and status page.
+  rpc GetInfo(GetInfoRequest) returns (GetInfoResponse);
+}
+
+// ---------------------------------------------------------------------------
+// shared records
+// ---------------------------------------------------------------------------
+
+// TitleAlias is a provider-confirmed title for the same work. Kind is an open
+// lowercase value ("original", "localized", "alternate") so a newer plugin can
+// add alias classes without breaking an older host.
+message TitleAlias {
+  string title = 1;
+  // BCP 47 / ISO language tag. Empty means the provider did not identify it.
+  string language = 2;
+  string kind = 3;
+}
+
+message ProviderSearchResult {
+  string provider_id = 1;
+  string item_type = 2;
+  string title = 3;
+  string original_title = 4;
+  int32 year = 5;
+  string overview = 6;
+  google.protobuf.Struct provider_ids = 7;
+  // The provider's poster PATH (not a URL — see ResolveImageURL).
+  string image_path = 8;
+  repeated TitleAlias title_aliases = 9;
+  string title_language = 10;
+  bool title_is_fallback = 11;
+  string original_language = 12;
+  // The provider's audience score on a 0–10 scale, 0 when nobody voted.
+  double rating = 13;
+  int32 vote_count = 14;
+  // Popularity is the provider's own ordering weight (TMDB's), used to order a
+  // rail. It is meaningless across providers and never displayed.
+  double popularity = 15;
+}
+
+// PersonRecord is one credit. Kind is "cast" or "crew"; a crew record carries
+// job and department, a cast record its character.
+message PersonRecord {
+  string name = 1;
+  string kind = 2;
+  string character = 3;
+  int32 sort_order = 4;
+  string tmdb_id = 5;
+  string tvdb_id = 6;
+  string imdb_id = 7;
+  string plex_guid = 8;
+  // The provider's portrait PATH, empty when it has none.
+  string photo_path = 9;
+  string photo_thumbhash = 10;
+  // Appended by haaku (silo's contract had no crew detail): a crew credit's
+  // job ("Director", "Writer") and department ("Directing", "Writing").
+  string job = 11;
+  string department = 12;
+}
+
+// VideoRecord is a trailer/teaser/featurette hosted on an external site. kind
+// and site are open lowercase strings; an unknown kind degrades to "other"
+// host-side rather than failing the item.
+message VideoRecord {
+  string provider_key = 1;
+  // "trailer", "teaser", "featurette", "clip", "behind_the_scenes",
+  // "bloopers", "opening_credits", or "other".
+  string kind = 2;
+  // Hosting site, e.g. "youtube".
+  string site = 3;
+  // Site-native video key (the YouTube id).
+  string site_key = 4;
+  string name = 5;
+  // ISO 639-1, empty when unknown.
+  string language = 6;
+  bool is_official = 7;
+  int32 size_hint = 8;
+  // RFC 3339 publication timestamp, empty when unknown.
+  string published_at = 9;
+}
+
+// ---------------------------------------------------------------------------
+// search
+// ---------------------------------------------------------------------------
+
+message SearchMetadataRequest {
+  string query = 1;
+  // "movie" or "series"; empty searches both.
+  string item_type = 2;
+  int32 year = 3;
+  // Ids the caller already holds, so a plugin can answer an id lookup through
+  // the search surface (tmdb, imdb, tvdb, …).
+  google.protobuf.Struct provider_ids = 4;
+  string language = 5;
+}
+
+message SearchMetadataResponse {
+  repeated ProviderSearchResult results = 1;
+}
+
+// ---------------------------------------------------------------------------
+// one work
+// ---------------------------------------------------------------------------
+
+message MetadataItem {
+  string provider_id = 1;
+  string item_type = 2;
+  string title = 3;
+  string original_title = 4;
+  int32 year = 5;
+  string overview = 6;
+  repeated string genres = 7;
+  google.protobuf.Struct provider_ids = 8;
+  google.protobuf.Struct ratings = 9;
+  reserved 10; // was silo's deprecated legacy_people
+  google.protobuf.Struct metadata = 11;
+  string sort_title = 12;
+  string tagline = 13;
+  int32 runtime = 14;
+  repeated string studios = 15;
+  // Networks are the series' broadcasters; studios the film's production
+  // companies. Both are provider text, served and never stored.
+  repeated string networks = 16;
+  repeated string countries = 17;
+  string original_language = 18;
+  string content_rating = 19;
+  // Artwork PATHS, not URLs. Empty means the provider has none.
+  string poster_path = 20;
+  string poster_thumbhash = 21;
+  string backdrop_path = 22;
+  string backdrop_thumbhash = 23;
+  string logo_path = 24;
+  int32 season_count = 25;
+  // ISO 8601 dates (YYYY-MM-DD), empty when unknown.
+  string first_air_date = 26;
+  string last_air_date = 27;
+  repeated PersonRecord people = 28;
+  string release_date = 29;
+  string air_time = 30;
+  // Publication status: "returning", "ended", "released", "in_production", or
+  // empty. Normalised, not the provider's own word for it.
+  string status = 31;
+  repeated VideoRecord videos = 32;
+  repeated TitleAlias title_aliases = 33;
+  string title_language = 34;
+  bool title_is_fallback = 35;
+  // True only when title_aliases is an authoritative, complete snapshot.
+  bool title_aliases_complete = 36;
+  // ISO 639-1 language of overview and tagline. Empty means the requested
+  // language, or that the plugin cannot tell.
+  string overview_language = 37;
+}
+
+message GetMetadataRequest {
+  string provider_id = 1;
+  string item_type = 2;
+  google.protobuf.Struct provider_ids = 3;
+  string language = 4;
+  reserved 5; // was silo's file_path (a library-scan concept haaku has no use for)
+}
+
+message GetMetadataResponse {
+  MetadataItem item = 1;
+}
+
+message GetPersonDetailRequest {
+  google.protobuf.Struct provider_ids = 1;
+  string language = 2;
+}
+
+message PersonDetailRecord {
+  string name = 1;
+  string sort_name = 2;
+  string bio = 3;
+  string birth_date = 4;
+  string death_date = 5;
+  string birthplace = 6;
+  string homepage = 7;
+  string photo_path = 8;
+  string photo_thumbhash = 9;
+  google.protobuf.Struct provider_ids = 10;
+  // haaku appends the two things its person page shows that silo's did not
+  // carry: the provider's gender code and its "known for" department.
+  string gender = 11;
+  string known_for_department = 12;
+}
+
+message GetPersonDetailResponse {
+  PersonDetailRecord person = 1;
+}
+
+// ---------------------------------------------------------------------------
+// seasons and episodes
+// ---------------------------------------------------------------------------
+
+message SeasonRecord {
+  int32 season_number = 1;
+  string title = 2;
+  string overview = 3;
+  string air_date = 4;
+  string poster_path = 5;
+  google.protobuf.Struct metadata = 6;
+  string provider_id = 7;
+  google.protobuf.Struct provider_ids = 8;
+  string title_language = 9;
+  string overview_language = 10;
+  string backdrop_path = 11;
+  int32 episode_count = 12;
+}
+
+message GetSeasonsRequest {
+  string series_provider_id = 1;
+  google.protobuf.Struct provider_ids = 2;
+  string language = 3;
+}
+
+message GetSeasonsResponse {
+  repeated SeasonRecord seasons = 1;
+}
+
+message EpisodeRecord {
+  int32 season_number = 1;
+  int32 episode_number = 2;
+  string title = 3;
+  string overview = 4;
+  string air_date = 5;
+  int32 runtime = 6;
+  string still_path = 7;
+  google.protobuf.Struct provider_ids = 8;
+  google.protobuf.Struct ratings = 9;
+  google.protobuf.Struct metadata = 10;
+  string provider_id = 11;
+  string title_language = 12;
+  string overview_language = 13;
+}
+
+message GetEpisodesRequest {
+  string series_provider_id = 1;
+  int32 season_number = 2;
+  google.protobuf.Struct provider_ids = 3;
+  string language = 4;
+}
+
+message GetEpisodesResponse {
+  repeated EpisodeRecord episodes = 1;
+}
+
+// ---------------------------------------------------------------------------
+// images
+// ---------------------------------------------------------------------------
+
+message ImageRecord {
+  // "poster", "backdrop", "logo", "still", "profile", or "other".
+  string kind = 1;
+  // The provider's image PATH (not a URL).
+  string path = 2;
+  string language = 3;
+  int32 width = 4;
+  int32 height = 5;
+  google.protobuf.Struct metadata = 6;
+  // Present only when the image belongs to one exact season. Season zero is
+  // Specials, so presence is the signal, never the number.
+  optional int32 season_number = 7;
+  double vote_average = 8;
+  int32 vote_count = 9;
+}
+
+message GetImagesRequest {
+  string provider_id = 1;
+  string item_type = 2;
+  google.protobuf.Struct provider_ids = 3;
+  string language = 4;
+  optional int32 season_number = 5;
+  // Which kinds to return; empty means every kind the provider has.
+  repeated string kinds = 6;
+}
+
+message GetImagesResponse {
+  repeated ImageRecord images = 1;
+}
+
+message ResolveImageURLRequest {
+  string path = 1;
+  // Semantic size hint, not a pixel contract. Canonical values, smallest to
+  // largest: "card", "featured", "large", "full", "original". Empty means the
+  // plugin default. The vocabulary is open: a plugin receiving an unknown
+  // variant degrades to its nearest supported size and must not error.
+  string variant = 2;
+}
+
+message ResolveImageURLResponse {
+  string url = 1;
+}
+
+message ResolveImageURLsRequest {
+  repeated string paths = 1;
+  string variant = 2;
+}
+
+message ResolveImageURLsResponse {
+  map<string, string> urls = 1;
+}
+
+// ---------------------------------------------------------------------------
+// rails
+// ---------------------------------------------------------------------------
+
+message GetListRequest {
+  // The rail: "now_playing", "upcoming", "on_the_air", "popular", "top_rated",
+  // "trending", "discover", "collection", "similar", "recommendations".
+  string kind = 1;
+  // "movie" or "series".
+  string item_type = 2;
+  // The subject of a "similar"/"recommendations"/"collection" rail.
+  string provider_id = 3;
+  google.protobuf.Struct provider_ids = 4;
+  string language = 5;
+  // 1-based; 0 and 1 both mean the first page.
+  int32 page = 6;
+  // Discover filters, ignored by the other kinds.
+  repeated string genre_ids = 7;
+  int32 year = 8;
+  // "popularity", "rating", "release_date", "title".
+  string sort = 9;
+  // Restricts a rail to a window, ISO 8601 dates, empty for the provider's own
+  // notion of "now".
+  string from_date = 10;
+  string to_date = 11;
+}
+
+message GetListResponse {
+  repeated ProviderSearchResult results = 1;
+  int32 page = 2;
+  int32 total_pages = 3;
+  int32 total_results = 4;
+}
+
+// ---------------------------------------------------------------------------
+// watch providers
+// ---------------------------------------------------------------------------
+
+message WatchProviderRecord {
+  // The provider's own id (a TMDB watch-provider id), as a string.
+  string provider_id = 1;
+  string name = 2;
+  int32 display_priority = 3;
+  // Logo PATH, resolved through ResolveImageURL like any other.
+  string logo_path = 4;
+}
+
+message WatchProviderRegion {
+  // ISO 3166-1 alpha-2, uppercase.
+  string region = 1;
+  // The provider's own "where to watch" link for this work in this region.
+  string link = 2;
+  repeated WatchProviderRecord flatrate = 3;
+  repeated WatchProviderRecord rent = 4;
+  repeated WatchProviderRecord buy = 5;
+  repeated WatchProviderRecord free = 6;
+  repeated WatchProviderRecord ads = 7;
+}
+
+message GetWatchProvidersRequest {
+  string provider_id = 1;
+  string item_type = 2;
+  google.protobuf.Struct provider_ids = 3;
+  string language = 4;
+  // Restrict to one region; empty returns every region the provider has.
+  string region = 5;
+}
+
+message GetWatchProvidersResponse {
+  repeated WatchProviderRegion regions = 1;
+}
+
+// ---------------------------------------------------------------------------
+// reference vocabulary
+// ---------------------------------------------------------------------------
+
+// ReferenceEntry is one word the provider accepts: a genre, a country, a
+// language. Kind is the same open lowercase string the request named, so a
+// caller can concatenate several lists and still tell them apart.
+message ReferenceEntry {
+  string id = 1;
+  string name = 2;
+  string kind = 3;
+  // ISO 639-1 for a language entry; ISO 3166-1 alpha-2 for a country.
+  string code = 4;
+}
+
+message GetReferenceRequest {
+  // "genres", "countries", "languages", or any other vocabulary the plugin
+  // keeps. An unknown kind returns an empty list, never an error.
+  string kind = 1;
+  string language = 2;
+  // "movie" or "series" for a kind that is per item type (genres are).
+  string item_type = 3;
+}
+
+message GetReferenceResponse {
+  repeated ReferenceEntry entries = 1;
+}
+
+// ---------------------------------------------------------------------------
+// lifecycle
+// ---------------------------------------------------------------------------
+
+message ConfigureRequest {
+  // The values the owner entered against the plugin's global_config_schema,
+  // keyed by the schema's keys. A credential travels here and must never be
+  // logged, echoed or embedded in an error by either side.
+  google.protobuf.Struct config = 1;
+  // The host's base URL for a plugin that needs to call back (unused by a
+  // metadata plugin today; present so the contract does not need a breaking
+  // change when one does).
+  string host_url = 2;
+}
+
+message ConfigureResponse {
+  bool ok = 1;
+  // A human-readable reason on failure. Never carries a config value.
+  string message = 2;
+}
+
+message CheckConfigurationRequest {}
+
+message CheckConfigurationResponse {
+  bool ok = 1;
+  string message = 2;
+}
+
+message GetInfoRequest {}
+
+message GetInfoResponse {
+  string id = 1;
+  string name = 2;
+  string version = 3;
+  // The provider this plugin speaks for: "tmdb", "tvdb", …
+  string provider = 4;
+}
