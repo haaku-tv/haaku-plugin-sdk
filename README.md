@@ -1,11 +1,11 @@
-# haaku plugin contract
+# haaku plugin SDK
 
-The wire contract between the haaku server and its metadata plugins: one
-protobuf service set, and the small Go kit a plugin uses to serve it.
+The SDK every haaku metadata plugin is built with: one protobuf service set,
+and the small Go kit that serves it.
 
 This module exists so a plugin is a **separate, buildable repository**. A plugin
-author needs this module and nothing else — no access to the server, no copy of
-its schema, no dependency on its internals.
+author needs this SDK and nothing else — no access to the server, no copy of its
+schema, no dependency on its internals.
 
 ```
 plugin/v1/    metadata_provider.proto — MetadataProvider, ImageResolver, Plugin
@@ -16,12 +16,12 @@ pluginkit/    Manifest (manifest.json), ConfigField (global_config_schema),
 ## Pin it
 
 ```go
-require github.com/haaku-tv/haaku-plugin-contract v0.x.y
+require github.com/haaku-tv/haaku-plugin-sdk v0.x.y
 ```
 
-The server and every plugin pin the same version. A contract change is a
-breaking change for plugins, so it is versioned on its own cadence rather than
-following the server's releases.
+The server and every plugin pin the same version. A change to the wire is a
+breaking change for plugins, so the SDK is versioned on its own cadence rather
+than following the server's releases.
 
 ## Regenerate
 

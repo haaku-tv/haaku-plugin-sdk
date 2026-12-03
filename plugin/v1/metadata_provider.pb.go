@@ -3523,7 +3523,7 @@ const file_plugin_v1_metadata_provider_proto_rawDesc = "" +
 	"\x06Plugin\x12R\n" +
 	"\tConfigure\x12!.haaku.plugin.v1.ConfigureRequest\x1a\".haaku.plugin.v1.ConfigureResponse\x12m\n" +
 	"\x12CheckConfiguration\x12*.haaku.plugin.v1.CheckConfigurationRequest\x1a+.haaku.plugin.v1.CheckConfigurationResponse\x12L\n" +
-	"\aGetInfo\x12\x1f.haaku.plugin.v1.GetInfoRequest\x1a .haaku.plugin.v1.GetInfoResponseB>Z<github.com/haaku-tv/haaku-plugin-contract/plugin/v1;pluginv1b\x06proto3"
+	"\aGetInfo\x12\x1f.haaku.plugin.v1.GetInfoRequest\x1a .haaku.plugin.v1.GetInfoResponseB9Z7github.com/haaku-tv/haaku-plugin-sdk/plugin/v1;pluginv1b\x06proto3"
 
 var (
 	file_plugin_v1_metadata_provider_proto_rawDescOnce sync.Once

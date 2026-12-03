@@ -13,7 +13,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	pluginv1 "github.com/haaku-tv/haaku-plugin-contract/plugin/v1"
+	pluginv1 "github.com/haaku-tv/haaku-plugin-sdk/plugin/v1"
 )
 
 // The handshake both sides must agree on. A process that prints a handshake

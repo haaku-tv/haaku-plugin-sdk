@@ -1,4 +1,4 @@
-module github.com/haaku-tv/haaku-plugin-contract
+module github.com/haaku-tv/haaku-plugin-sdk
 
 go 1.26.0
 
